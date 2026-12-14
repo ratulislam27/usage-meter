@@ -1,0 +1,90 @@
+import AppKit
+
+/// `--clicktest` drives the widget with real mouse events and reports what happened.
+/// It does not move the pointer and needs no special permissions.
+final class ClickTest {
+    private let store: Store
+    private let panel: FloatingPanel
+    private let settingsShown: () -> Bool
+    private let peek: (NSPoint) -> Void
+    private var steps: [() -> Void] = []
+    private var failures = 0
+
+    init(store: Store, panel: FloatingPanel, settingsShown: @escaping () -> Bool,
+         peek: @escaping (NSPoint) -> Void) {
+        self.store = store
+        self.panel = panel
+        self.settingsShown = settingsShown
+        self.peek = peek
+    }
+
+    private func click(_ point: NSPoint) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let event = NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                panel.sendEvent(event)
+            }
+        }
+    }
+
+    private func check(_ name: String, _ passed: Bool) {
+        if !passed { failures += 1 }
+        print("\(passed ? "PASS" : "FAIL")  \(name)  frame=\(panel.frame)")
+        fflush(stdout)
+    }
+
+    /// Footer buttons, counted from the right edge: 0 collapse, 1 settings, 2 refresh.
+    private func button(_ index: Int) -> NSPoint {
+        NSPoint(x: panel.frame.width - 12 - 11 - CGFloat(index) * 26, y: 12 + 11)
+    }
+
+    private var centre: NSPoint { NSPoint(x: panel.frame.width / 2, y: panel.frame.height / 2) }
+
+    func run() {
+        let saved = (store.settings.showWidget, UserDefaults.standard.double(forKey: "x"),
+                     UserDefaults.standard.double(forKey: "top"))
+        var start = NSRect.zero
+
+        steps = [
+            { start = self.panel.frame; self.click(self.centre) },
+            { self.check("click opens details", self.store.expanded && self.panel.frame.height > start.height + 50)
+              self.click(self.button(0)) },
+            { self.check("arrow closes", !self.store.expanded)
+              self.check("returns to the same place", self.panel.frame == start)
+              self.click(self.centre) },
+            { self.check("opens again", self.store.expanded)
+              self.click(NSPoint(x: 60, y: self.panel.frame.height - 20)) },
+            { self.check("click on details closes", !self.store.expanded && self.panel.frame == start)
+              self.click(self.centre) },
+            { self.click(self.button(1)) },
+            { self.check("gear opens Settings and details stay open", self.settingsShown() && self.store.expanded)
+              self.click(self.button(0)) },
+            { self.check("closes after Settings", !self.store.expanded && self.panel.frame == start)
+              self.store.settings.showWidget = false },
+            { self.check("floating widget hides", !self.panel.isVisible)
+              self.peek(NSPoint(x: NSScreen.main!.visibleFrame.midX, y: 4)) },
+            { let area = NSScreen.main!.visibleFrame
+              self.check("Dock pop-up opens on screen", self.panel.isVisible && self.store.expanded
+                         && area.contains(self.panel.frame))
+              self.click(self.button(0)) },
+            { self.check("Dock pop-up closes", !self.panel.isVisible && !self.store.expanded)
+              self.store.settings.showWidget = true },
+            { self.check("floating widget returns to the same place",
+                         self.panel.isVisible && self.panel.frame == start) },
+            { self.store.settings.showWidget = saved.0
+              UserDefaults.standard.set(saved.1, forKey: "x")
+              UserDefaults.standard.set(saved.2, forKey: "top")
+              print(self.failures == 0 ? "ALL PASSED" : "\(self.failures) FAILED")
+              NSApp.terminate(nil) },
+        ]
+        // Let usage figures arrive first, so the size does not change mid-test.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { self.next() }
+    }
+
+    private func next() {
+        guard !steps.isEmpty else { return }
+        steps.removeFirst()()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { self.next() }
+    }
+}
