@@ -23,6 +23,8 @@ final class CodexSource {
     private var rollouts: [String: Rollout] = [:]
     private var titles: [String: String] = [:]
     private var titlesRead = Date.distantPast
+    /// The newest limits Codex has written into any session log.
+    private(set) var liveUsage: ProviderUsage?
 
     private static let isoFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
@@ -126,6 +128,11 @@ final class CodexSource {
             return
         }
 
+        if payload["type"] as? String == "token_count" {
+            readLimits(payload["rate_limits"] as? [String: Any], at: time)
+            return
+        }
+
         let callID = payload["call_id"] as? String ?? ""
         switch payload["type"] as? String {
         case "task_started":
@@ -160,6 +167,16 @@ final class CodexSource {
         default:
             break
         }
+    }
+
+    private func readLimits(_ limits: [String: Any]?, at time: Date) {
+        // Other ids are separate allowances, not the plan limits shown here.
+        guard let limits, limits["limit_id"] as? String ?? "codex" == "codex",
+              time > liveUsage?.updated ?? .distantPast
+        else { return }
+        let windows = Self.windows(in: limits, percent: "used_percent",
+                                   minutes: "window_minutes", resets: "resets_at")
+        if !windows.isEmpty { liveUsage = ProviderUsage(windows: windows, updated: time) }
     }
 
     private func readTitles() {
@@ -233,21 +250,29 @@ final class CodexSource {
               let limits = result["rateLimits"] as? [String: Any]
         else { return ProviderUsage(error: "No limits reported. Sign in to Codex.") }
 
-        let windows: [UsageWindow] = ["primary", "secondary"].compactMap { key in
+        let windows = windows(in: limits, percent: "usedPercent",
+                              minutes: "windowDurationMins", resets: "resetsAt")
+        if windows.isEmpty { return ProviderUsage(error: "This plan reports no limits") }
+        return ProviderUsage(windows: windows, updated: Date())
+    }
+
+    /// The app-server and the session logs report the same limits under different key names.
+    private static func windows(
+        in limits: [String: Any], percent percentKey: String, minutes minutesKey: String, resets resetsKey: String
+    ) -> [UsageWindow] {
+        ["primary", "secondary"].compactMap { key in
             guard let w = limits[key] as? [String: Any],
-                  let percent = w["usedPercent"] as? Double else { return nil }
-            let minutes = w["windowDurationMins"] as? Int ?? 0
+                  let percent = w[percentKey] as? Double else { return nil }
+            let minutes = w[minutesKey] as? Int ?? 0
             let label: String
             switch minutes {
             case 10080: label = "Weekly"
             case 60...1440: label = "\(minutes / 60)-hour"
             default: label = "\(max(1, minutes / 1440))-day"
             }
-            let resets = (w["resetsAt"] as? Double).map { Self.describe(Date(timeIntervalSince1970: $0)) }
-            return UsageWindow(label: label, percent: percent, resets: resets)
+            let date = (w[resetsKey] as? Double).map { Date(timeIntervalSince1970: $0) }
+            return UsageWindow(label: label, percent: percent, resets: date.map(describe), resetsAt: date)
         }
-        if windows.isEmpty { return ProviderUsage(error: "This plan reports no limits") }
-        return ProviderUsage(windows: windows, updated: Date())
     }
 
     static func describe(_ date: Date) -> String {

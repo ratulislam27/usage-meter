@@ -87,6 +87,10 @@ final class WidgetController: NSObject {
     private var home = NSPoint.zero
     private var compactSize = NSSize(width: 140, height: 52)
     private var wasExpanded = false
+    /// Where the panel is heading while it is being animated.
+    private var goal: NSRect?
+    /// Set while the Dock pop-up is fading away.
+    private var closing = false
     private var userMoved = false
     /// Set while the panel is open as the pop-up for the Dock icon.
     private var peekPoint: NSPoint?
@@ -144,7 +148,7 @@ final class WidgetController: NSObject {
     // MARK: Showing
 
     func applyVisibility() {
-        if peeking { return }
+        if peeking || closing { return }
         if store.settings.showWidget {
             update()
             panel.orderFrontRegardless()
@@ -161,7 +165,17 @@ final class WidgetController: NSObject {
         peekPoint = point
         store.expanded = true
         update(animated: false)
+        // Rises out of the Dock.
+        let shown = panel.frame
+        panel.alphaValue = 0
+        panel.setFrame(shown.offsetBy(dx: 0, dy: -Self.slide), display: true)
         panel.orderFrontRegardless()
+        goal = shown
+        animate({ $0.alphaValue = 1; $0.setFrame(shown, display: true) }) { [weak self] in
+            guard let self, self.goal == shown else { return }
+            self.goal = nil
+            self.panel.invalidateShadow()
+        }
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
             [weak self] _ in self?.endPeek()
         }
@@ -173,10 +187,35 @@ final class WidgetController: NSObject {
         peekClosedAt = Date()
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
-        if !store.settings.showWidget { panel.orderOut(nil) }
-        store.expanded = false
-        wasExpanded = false
-        applyVisibility()
+        closing = true
+        goal = nil
+        let lower = panel.frame.offsetBy(dx: 0, dy: -Self.slide)
+        animate({ $0.alphaValue = 0; $0.setFrame(lower, display: true) }) { [weak self] in
+            guard let self else { return }
+            self.panel.orderOut(nil)
+            self.closing = false
+            self.store.expanded = false
+            self.wasExpanded = false
+            // Back to the small bar at its own place, without flying across the screen.
+            self.update(animated: false)
+            self.panel.alphaValue = 1
+            self.applyVisibility()
+        }
+    }
+
+    // MARK: Animation
+
+    /// How far the Dock pop-up travels as it appears and goes.
+    private static let slide: CGFloat = 14
+
+    private func animate(_ changes: (FloatingPanel) -> Void, then done: @escaping () -> Void = {}) {
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = still ? 0 : Motion.duration
+            let c = Motion.curve
+            context.timingFunction = CAMediaTimingFunction(controlPoints: c.0, c.1, c.2, c.3)
+            changes(panel.animator())
+        }, completionHandler: done)
     }
 
     // MARK: Size and position
@@ -187,21 +226,25 @@ final class WidgetController: NSObject {
     }
 
     private func update(animated: Bool? = nil) {
+        if closing { return }
         if peeking && !store.expanded { return endPeek() }
         compactSize = size(expanded: false)
         let wanted = target(for: store.expanded ? size(expanded: true) : compactSize)
-        let animate = (animated ?? (store.expanded != wasExpanded)) && panel.isVisible
+        // A change that arrives mid-animation must not cut the animation short.
+        let moving = animated ?? (store.expanded != wasExpanded || goal != nil)
         wasExpanded = store.expanded
-        guard wanted != panel.frame else { return }
+        guard wanted != goal ?? panel.frame else { return }
 
         userMoved = false
-        if animate {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.18
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().setFrame(wanted, display: true)
-            }, completionHandler: { [panel] in panel.invalidateShadow() })
+        if moving && panel.isVisible {
+            goal = wanted
+            animate({ $0.setFrame(wanted, display: true) }) { [weak self] in
+                guard let self, self.goal == wanted else { return }
+                self.goal = nil
+                self.panel.invalidateShadow()
+            }
         } else {
+            goal = nil
             panel.setFrame(wanted, display: true)
             panel.invalidateShadow()
         }
@@ -281,6 +324,9 @@ final class WidgetController: NSObject {
             let (right, bottom) = corner()
             home = NSPoint(x: right ? frame.maxX - compactSize.width : frame.minX,
                            y: bottom ? frame.minY + compactSize.height : frame.maxY)
+            // Dragging to the other half of the screen changes which way the details close.
+            let now = corner()
+            align(Alignment(horizontal: now.right ? .trailing : .leading, vertical: now.bottom ? .bottom : .top))
         } else {
             home = NSPoint(x: frame.minX, y: frame.maxY)
         }

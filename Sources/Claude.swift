@@ -107,7 +107,7 @@ final class ClaudeSource {
 
     /// Lines look like: "Current week (all models): 75% used · resets Dec 11 at 7pm (Asia/Dhaka)"
     static func parse(_ text: String) -> [UsageWindow] {
-        let pattern = #"^Current (session|week)(?: \(([^)]*)\))?: (\d+(?:\.\d+)?)% used(?:.*?resets (.+?))?\s*(?:\([^)]*\))?$"#
+        let pattern = #"^Current (session|week)(?: \(([^)]*)\))?: (\d+(?:\.\d+)?)% used(?:.*?resets (.+?))?\s*(?:\(([^)]*)\))?$"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: .anchorsMatchLines) else { return [] }
         let ns = text as NSString
         return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { m in
@@ -120,7 +120,30 @@ final class ClaudeSource {
                 let scope = group(2) ?? "all models"
                 label = scope == "all models" ? "Weekly" : "Weekly \(scope)"
             }
-            return UsageWindow(label: label, percent: Double(group(3) ?? "") ?? 0, resets: group(4))
+            let resetsAt = group(4).flatMap { date(from: $0, zone: group(5)) }
+            return UsageWindow(label: label, percent: Double(group(3) ?? "") ?? 0,
+                               resets: group(4), resetsAt: resetsAt)
         }
+    }
+
+    /// Turns "Dec 11 at 7pm" or "7:30am" into a date. Claude Code leaves out the year, and sometimes the day.
+    static func date(from text: String, zone: String?, now: Date = Date()) -> Date? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone.flatMap(TimeZone.init(identifier:)) ?? .current
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.defaultDate = calendar.startOfDay(for: now)
+
+        for (format, step) in [("MMM d 'at' h:mma", Calendar.Component.year), ("MMM d 'at' ha", .year),
+                               ("MMM d, h:mma", .year), ("MMM d, ha", .year), ("h:mma", .day), ("ha", .day)] {
+            f.dateFormat = format
+            guard let found = f.date(from: text) else { continue }
+            // A time well behind us means the next one.
+            let late = step == .day ? now : now.addingTimeInterval(-86_400)
+            return found > late ? found : calendar.date(byAdding: step, value: 1, to: found)
+        }
+        return nil
     }
 }

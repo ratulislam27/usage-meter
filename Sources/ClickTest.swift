@@ -45,12 +45,29 @@ final class ClickTest {
         let saved = (store.settings.showWidget, UserDefaults.standard.double(forKey: "x"),
                      UserDefaults.standard.double(forKey: "top"))
         var start = NSRect.zero
-
+        var heights: [CGFloat] = []
+        // An animated change passes through sizes between the two ends.
+        func sample() {
+            heights = []
+            for i in 1...14 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.035) {
+                    heights.append(self.panel.frame.height)
+                }
+            }
+        }
+        func passedThrough(_ other: NSRect) -> Bool {
+            let low = min(other.height, self.panel.frame.height), high = max(other.height, self.panel.frame.height)
+            return heights.contains { $0 > low && $0 < high }
+        }
+        var open = NSRect.zero
         steps = [
-            { start = self.panel.frame; self.click(self.centre) },
+            { start = self.panel.frame; self.click(self.centre); sample() },
             { self.check("click opens details", self.store.expanded && self.panel.frame.height > start.height + 50)
-              self.click(self.button(0)) },
+              self.check("opening is animated", passedThrough(start))
+              open = self.panel.frame
+              self.click(self.button(0)); sample() },
             { self.check("arrow closes", !self.store.expanded)
+              self.check("closing is animated", passedThrough(open))
               self.check("returns to the same place", self.panel.frame == start)
               self.click(self.centre) },
             { self.check("opens again", self.store.expanded)

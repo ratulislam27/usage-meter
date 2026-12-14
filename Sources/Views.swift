@@ -1,3 +1,4 @@
+import CoreImage
 import SwiftUI
 
 extension AgentState {
@@ -14,6 +15,9 @@ extension AgentState {
 private func levelColor(_ percent: Double) -> Color {
     percent >= 90 ? .red : percent >= 70 ? .orange : .accentColor
 }
+
+/// The colour of a used-up limit: its countdown, bar and ring.
+let spentColor = Color(red: 1.0, green: 0.38, blue: 0.35)
 
 /// A blinking dot drawn by Core Animation, so the app itself does no work while it pulses.
 struct PulsingDot: NSViewRepresentable {
@@ -54,22 +58,42 @@ struct PulsingDot: NSViewRepresentable {
 struct Logo: View {
     let provider: Provider
     var size: CGFloat = 16
+    /// Loses its colour while the limit is used up.
+    var spent = false
+    @Environment(\.colorScheme) private var scheme
 
     private static let art: [Provider: NSImage] = Dictionary(uniqueKeysWithValues: Provider.allCases.compactMap { p in
         Bundle.main.url(forResource: p.rawValue, withExtension: "png")
             .flatMap(NSImage.init(contentsOf:)).map { (p, $0) }
     })
 
+    /// The Codex mark without its colours, made once. A live filter does not reach the floating bar.
+    private static let greyLight = art[.codex].flatMap { grey($0, lift: 0) }
+    private static let greyDark = art[.codex].flatMap { grey($0, lift: 0.3) }
+
+    private static func grey(_ image: NSImage, lift: Double) -> NSImage? {
+        guard let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let result = CIImage(cgImage: source).applyingFilter(
+            "CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputBrightnessKey: lift])
+        return CIContext().createCGImage(result, from: result.extent)
+            .map { NSImage(cgImage: $0, size: image.size) }
+    }
+
+    private var picture: NSImage? {
+        guard spent && provider == .codex else { return Self.art[provider] }
+        return (scheme == .dark ? Self.greyDark : Self.greyLight) ?? Self.art[provider]
+    }
+
     var body: some View {
         Group {
-            if let image = Self.art[provider] {
+            if let image = picture {
                 Image(nsImage: image)
                     // Claude's spark is a one-colour template; the Codex mark keeps its own colours.
                     .renderingMode(provider == .claude ? .template : .original)
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
-                    .foregroundColor(Color(red: 0.85, green: 0.47, blue: 0.34))
+                    .foregroundColor(!spent ? Color(red: 0.85, green: 0.47, blue: 0.34) : scheme == .dark ? .white : .black)
             } else {
                 Text(String(provider.title.prefix(2))).font(.system(size: size * 0.6, weight: .bold))
             }
@@ -83,12 +107,29 @@ struct Logo: View {
 struct BadgedLogo: View {
     let provider: Provider
     let state: AgentState
+    var wait: Wait?
 
     var body: some View {
-        Logo(provider: provider, size: 17)
-            .opacity(state == .idle ? 0.85 : 1)
+        ZStack {
+            if let wait {
+                // Empties as the reset gets closer. Drawn slightly outside the logo's own space.
+                ZStack {
+                    Circle().stroke(spentColor.opacity(0.25), lineWidth: 1.5)
+                    Circle().trim(from: 0, to: wait.fraction)
+                        .stroke(spentColor, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 19.5, height: 19.5)
+                Logo(provider: provider, size: 11, spent: true)
+            } else {
+                Logo(provider: provider, size: 17)
+                    .opacity(state == .idle ? 0.85 : 1)
+            }
+        }
+        .frame(width: 17, height: 17)
             .overlay(alignment: .bottomTrailing) {
-                if state != .idle {
+                // Over the ring only a question for the user is worth the clutter.
+                if wait == nil ? state != .idle : state == .needsInput {
                     StateIcon(state: state)
                         .frame(width: 11, height: 11)
                         .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
@@ -130,12 +171,13 @@ struct StateIcon: View {
 struct Bar: View {
     let percent: Double
     var height: CGFloat = 4
+    var color: Color?
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.primary.opacity(0.12))
-                Capsule().fill(levelColor(percent))
+                Capsule().fill(color ?? levelColor(percent))
                     .frame(width: geo.size.width * min(max(percent, 0), 100) / 100)
             }
         }
@@ -151,9 +193,10 @@ struct CompactRow: View {
     var body: some View {
         let state = store.state(of: provider)
         let all = store.usage[provider]?.windows ?? []
-        let windows = Array(all.filter(store.settings.shows).prefix(2))
+        // A used-up limit shows even when it is turned off, to explain the ring.
+        let windows = Array(all.filter { store.settings.shows($0) || ($0.isFull && !$0.isScoped) }.prefix(2))
         HStack(spacing: 10) {
-            BadgedLogo(provider: provider, state: state)
+            BadgedLogo(provider: provider, state: state, wait: store.usage[provider]?.wait())
             if all.isEmpty {
                 Text(store.usage[provider]?.error == nil ? "Checking…" : "No data")
                     .font(.system(size: 10)).foregroundColor(.secondary)
@@ -161,10 +204,13 @@ struct CompactRow: View {
             } else if !windows.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(windows) { w in
+                        let wait = w.wait()
                         VStack(alignment: .trailing, spacing: 1) {
-                            Text("\(Int(w.percent.rounded()))%")
+                            Text(wait?.text ?? "\(Int(w.percent.rounded()))%")
                                 .font(.system(size: 10, weight: .medium).monospacedDigit())
-                            Bar(percent: w.percent, height: 3)
+                                .foregroundColor(wait == nil ? .primary : spentColor)
+                                .fixedSize()
+                            Bar(percent: w.percent, height: 3, color: wait == nil ? nil : spentColor)
                         }
                         .frame(width: 43)
                         .help("\(w.label): \(Int(w.percent.rounded()))% used" + (w.resets.map { ", resets \($0)" } ?? ""))
@@ -251,6 +297,8 @@ struct IconButton: View {
 struct WidgetContent: View {
     @ObservedObject var store: Store
     let expanded: Bool
+    /// True when the details open upwards, so closing them moves down.
+    var opensUpward = false
     var openSettings: () -> Void = {}
 
     var body: some View {
@@ -271,7 +319,7 @@ struct WidgetContent: View {
                         IconButton(symbol: "arrow.clockwise", help: "Refresh usage", action: store.refreshUsage)
                             .disabled(!store.refreshing.isEmpty)
                         IconButton(symbol: "gearshape", help: "Settings", action: openSettings)
-                        IconButton(symbol: "chevron.up", help: "Collapse") { store.expanded = false }
+                        IconButton(symbol: opensUpward ? "chevron.down" : "chevron.up", help: "Collapse") { store.expanded = false }
                     }
                 }
                 .frame(width: 240)
@@ -299,19 +347,43 @@ struct WidgetContent: View {
     }
 }
 
+/// One timing for the window and what is inside it, so they move together.
+enum Motion {
+    static let duration = 0.28
+    /// Quick to leave, gentle to settle, like the system's own panels.
+    static let curve: (Float, Float, Float, Float) = (0.2, 0.9, 0.25, 1)
+
+    static var animation: Animation {
+        .timingCurve(Double(curve.0), Double(curve.1), Double(curve.2), Double(curve.3), duration: duration)
+    }
+}
+
 /// Fills the window. A click anywhere that is not a button opens or closes the details.
 struct WidgetView: View {
     @ObservedObject var store: Store
     @ObservedObject var layout: WidgetLayout
     var openSettings: () -> Void = {}
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The corner that stays put while the window changes size.
+    private var anchor: UnitPoint {
+        let a = layout.alignment
+        return UnitPoint(x: a.horizontal == .leading ? 0 : a.horizontal == .trailing ? 1 : 0.5,
+                         y: a.vertical == .bottom ? 1 : 0)
+    }
 
     private var attention: Bool { store.providers.contains { store.state(of: $0) == .needsInput } }
 
     var body: some View {
-        WidgetContent(store: store, expanded: store.expanded, openSettings: openSettings)
-            .id(store.expanded)
-            .transition(.asymmetric(insertion: .opacity, removal: .identity))
-            .animation(.easeOut(duration: 0.18), value: store.expanded)
+        ZStack(alignment: layout.alignment) {
+            WidgetContent(store: store, expanded: store.expanded,
+                          opensUpward: layout.alignment.vertical == .bottom, openSettings: openSettings)
+                .id(store.expanded)
+                // The details grow out of the small bar and shrink back into it.
+                .transition(store.expanded && !reduceMotion
+                    ? .scale(scale: 0.5, anchor: anchor).combined(with: .opacity) : .opacity)
+        }
+            .animation(Motion.animation, value: store.expanded)
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity,
                    alignment: layout.alignment)
             .contentShape(Rectangle())

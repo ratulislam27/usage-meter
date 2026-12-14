@@ -6,6 +6,8 @@ struct DockEntry: Equatable {
     let provider: Provider
     let state: AgentState
     let used: Double?
+    /// Set while a limit is used up. The countdown then takes the figure's place.
+    var wait: Wait?
 }
 
 private func usedColor(_ used: Double) -> Color {
@@ -56,17 +58,39 @@ private struct DockTile: View {
     }
 
     private func mark(_ entry: DockEntry, size: CGFloat) -> some View {
-        Logo(provider: entry.provider, size: size)
-            .overlay(alignment: .topTrailing) {
-                if entry.state != .idle {
+        Logo(provider: entry.provider, size: size, spent: entry.wait != nil)
+            // Beside a countdown the dot moves to the far side, clear of the text,
+            // and appears only when the job is waiting for an answer.
+            .overlay(alignment: entry.wait == nil ? .topTrailing : .topLeading) {
+                if entry.wait == nil ? entry.state != .idle : entry.state == .needsInput {
                     Circle().fill(entry.state.color.gradient)
                         .frame(width: 11, height: 11)
-                        .offset(x: 5, y: -4)
+                        .offset(x: entry.wait == nil ? 5 : -5, y: -4)
                 }
             }
     }
 
+    @ViewBuilder
     private func figure(_ entry: DockEntry, size: CGFloat) -> some View {
+        if let wait = entry.wait {
+            countdown(wait, size: size)
+        } else {
+            percentage(entry, size: size)
+        }
+    }
+
+    private func countdown(_ wait: Wait, size: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 1) {
+            Text(wait.major).font(.system(size: size * 0.89, weight: .medium).monospacedDigit())
+            if let minor = wait.minor {
+                Text(minor).font(.system(size: size * 0.46, weight: .semibold).monospacedDigit()).opacity(0.8)
+            }
+        }
+        .foregroundColor(spentColor)
+        .fixedSize()
+    }
+
+    private func percentage(_ entry: DockEntry, size: CGFloat) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 1) {
             Text(entry.used.map { "\(Int($0.rounded()))" } ?? "–")
                 .font(.system(size: size, weight: .medium).monospacedDigit())
@@ -103,7 +127,8 @@ final class DockIcon {
         store.providers.map { provider in
             let weekly = store.settings.dockLimit == .weekly
             let window = store.usage[provider]?.windows.first { $0.isWeekly == weekly }
-            return DockEntry(provider: provider, state: store.state(of: provider), used: window?.percent)
+            return DockEntry(provider: provider, state: store.state(of: provider), used: window?.percent,
+                             wait: store.usage[provider]?.wait())
         }
     }
 

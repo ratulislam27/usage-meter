@@ -6,8 +6,14 @@ final class Store: ObservableObject {
     @Published private(set) var sessions: [AgentSession] = []
     @Published private(set) var usage: [Provider: ProviderUsage] = [:]
     @Published private(set) var refreshing: Set<Provider> = []
+    /// Moves on each minute while a limit is used up, so the countdowns redraw.
+    @Published private(set) var minute = 0
     @Published var expanded = false {
-        didSet { if oldValue != expanded { acknowledge() } }
+        didSet {
+            guard oldValue != expanded else { return }
+            acknowledge()
+            if expanded && !isSample { providers.forEach { refreshUsage($0, olderThan: 15) } }
+        }
     }
 
     let settings = Settings()
@@ -51,7 +57,8 @@ final class Store: ObservableObject {
     private let claude = ClaudeSource()
     private let codex = CodexSource()
     private let queue = DispatchQueue(label: "usagemeter.status", qos: .utility)
-    private var timers: [Timer] = []
+    private var timer: Timer?
+    private var wakeWatch: NSObjectProtocol?
     private var acknowledged = Date.distantPast
     private var known: [String: AgentState] = [:]
     private var firstScan = true
@@ -62,10 +69,16 @@ final class Store: ObservableObject {
     func start() {
         scan()
         refreshUsage()
-        timers = [
-            Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.scan() },
-            Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.refreshUsage() },
-        ]
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.scan() }
+        // Limits may have reset while the Mac slept.
+        wakeWatch = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.refreshUsage() }
+    }
+
+    /// How old the figures may get: short while a job is running, longer when nothing is.
+    private func maxAge(of provider: Provider) -> TimeInterval {
+        state(of: provider) >= .working ? 30 : 120
     }
 
     func state(of provider: Provider) -> AgentState {
@@ -87,14 +100,40 @@ final class Store: ObservableObject {
             guard let self else { return }
             let claude = shown.contains(.claude) ? self.claude.sessions(acknowledged: since) : []
             let codex = shown.contains(.codex) ? self.codex.sessions(acknowledged: since) : []
+            let live = shown.contains(.codex) ? self.codex.liveUsage : nil
             DispatchQueue.main.async {
                 self.scanning = false
                 let found = self.settler.settle(claude + codex)
                     .sorted { ($0.state, $0.since) > ($1.state, $1.since) }
                 self.announce(found)
                 if found != self.sessions { self.sessions = found }
+                self.apply(live, to: .codex)
+                self.countDown()
+                self.providers.forEach { self.refreshUsage($0, olderThan: self.maxAge(of: $0)) }
             }
         }
+    }
+
+    private func countDown() {
+        let now = Date()
+        for provider in providers {
+            let full = (usage[provider]?.windows ?? []).filter(\.isFull)
+            if full.isEmpty { continue }
+            let current = Int(now.timeIntervalSince1970 / 60)
+            if current != minute { minute = current }
+            // A limit that should be back by now is checked again soon.
+            if full.contains(where: { $0.resetsAt.map { $0 <= now } ?? false }) {
+                refreshUsage(provider, olderThan: 30)
+            }
+        }
+    }
+
+    /// Takes figures found in a session log, if they are recent and newer than what is shown.
+    private func apply(_ live: ProviderUsage?, to provider: Provider) {
+        guard let live, let time = live.updated, Date().timeIntervalSince(time) < 600,
+              time > usage[provider]?.updated ?? .distantPast
+        else { return }
+        usage[provider] = live
     }
 
     private func announce(_ found: [AgentSession]) {
@@ -106,8 +145,9 @@ final class Store: ObservableObject {
                 alert(s, .input)
             } else if s.state == .done && before != .idle {
                 alert(s, .done)
-                refreshUsage(s.provider, olderThan: 60)
             }
+            // A job starting or stopping is when the figures move.
+            if before == .working || s.state == .working { refreshUsage(s.provider, olderThan: 10) }
         }
         known = next
         firstScan = false

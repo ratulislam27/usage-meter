@@ -37,12 +37,57 @@ struct UsageWindow: Identifiable, Equatable {
     let label: String
     let percent: Double
     let resets: String?
+    var resetsAt: Date?
 
     var isWeekly: Bool { label.hasPrefix("Weekly") }
+    /// An allowance for one model only, which does not stop all work when used up.
+    var isScoped: Bool { label.hasPrefix("Weekly ") }
+    var isFull: Bool { percent.rounded() >= 100 }
+
+    /// How long the whole window lasts, read from its label.
+    private var minutes: Int {
+        if isWeekly { return 7 * 24 * 60 }
+        let count = Int(label.prefix { $0.isNumber }) ?? 1
+        return count * (label.hasSuffix("-day") ? 24 * 60 : 60)
+    }
+
+    /// Time until this limit comes back, when it is used up.
+    func wait(now: Date = Date()) -> Wait? {
+        guard isFull, let resetsAt else { return nil }
+        let left = Int((resetsAt.timeIntervalSince(now) / 60).rounded(.up))
+        // Longer than the window itself means the reset time was misread or is out of date.
+        guard left > 0, left <= minutes + 10 else { return nil }
+        return Wait(left: left, total: minutes)
+    }
+}
+
+/// Whole minutes, so two readings within the same minute compare equal.
+struct Wait: Equatable {
+    let left: Int
+    let total: Int
+
+    /// The larger unit, such as "2h".
+    var major: String {
+        left >= 1440 ? "\(left / 1440)d" : left >= 60 ? "\(left / 60)h" : "\(left)m"
+    }
+
+    /// The smaller unit, such as "14m". None in the last hour.
+    var minor: String? {
+        left >= 1440 ? "\(left % 1440 / 60)h" : left >= 60 ? "\(left % 60)m" : nil
+    }
+
+    var text: String { [major, minor].compactMap { $0 }.joined(separator: " ") }
+    /// How much of the window is still to be waited out.
+    var fraction: Double { min(Double(left) / Double(total), 1) }
 }
 
 struct ProviderUsage: Equatable {
     var windows: [UsageWindow] = []
     var updated: Date?
     var error: String?
+
+    /// The longest wait among the used-up limits that stop all work.
+    func wait(now: Date = Date()) -> Wait? {
+        windows.filter { !$0.isScoped }.compactMap { $0.wait(now: now) }.max { $0.left < $1.left }
+    }
 }
