@@ -268,8 +268,10 @@ struct DetailSection: View {
     var body: some View {
         let state = store.state(of: provider)
         let usage = store.usage[provider]
-        let sessions = store.settings.showSessions
-            ? Array(store.sessions.filter { $0.provider == provider }.prefix(4)) : []
+        let all = store.settings.showSessions ? store.sessions.filter { $0.provider == provider } : []
+        let sessions = Array(all.prefix(4))
+        // Jobs still going that the list has no room for.
+        let unlisted = all.dropFirst(4).filter { $0.state >= .working }.count
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Logo(provider: provider, size: 15)
@@ -306,6 +308,10 @@ struct DetailSection: View {
                 }
                 .font(.system(size: 10))
                 .help(s.folder)
+            }
+            if unlisted > 0 {
+                Text("+\(unlisted) more in progress")
+                    .font(.system(size: 10)).foregroundColor(.secondary)
             }
         }
     }

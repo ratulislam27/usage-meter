@@ -175,9 +175,15 @@ final class Store: ObservableObject {
     /// When the figures were last checked, for the details footer.
     var updatedText: String {
         if !refreshing.isEmpty { return "Updating…" }
-        guard let oldest = usage.values.compactMap(\.updated).min() else { return "" }
+        // Only what is on screen counts. A provider turned off keeps its old figures.
+        guard let oldest = providers.compactMap({ usage[$0]?.updated }).min() else { return "" }
         let f = DateFormatter()
         f.timeStyle = .short
+        // A check that has failed since an earlier day must not read as today.
+        if !Calendar.current.isDateInToday(oldest) {
+            f.dateStyle = .medium
+            f.doesRelativeDateFormatting = true
+        }
         return "Updated \(f.string(from: oldest))"
     }
 

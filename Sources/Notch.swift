@@ -96,7 +96,7 @@ struct NotchFigure: View {
     }
 }
 
-/// Names a limit, such as "7d", in the place a logo would take, when one provider shows two limits.
+/// Names a limit, such as "7D", in the place a logo would take, when one provider shows two limits.
 struct WindowTag: View {
     let window: UsageWindow
 
