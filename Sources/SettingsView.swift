@@ -21,9 +21,18 @@ struct SettingsView: View {
                         Text("Around the notch").tag(WidgetStyle.notch)
                     }
                     if settings.widgetStyle == .notch {
-                        note(NotchGeometry.current == nil
-                             ? "This display has no notch, so the floating bar shows instead."
-                             : "Point at the notch for details. It also lights up when a job finishes or needs you.")
+                        if NotchGeometry.current == nil {
+                            note("This display has no notch, so the floating bar shows instead.")
+                        } else {
+                            Picker("Open details", selection: $settings.notchOpening) {
+                                Text("On hover").tag(NotchOpening.hover)
+                                Text("On click").tag(NotchOpening.click)
+                            }
+                            note((settings.notchOpening == .hover
+                                  ? "Point at the meter around the notch for details."
+                                  : "Click the meter around the notch for details. Click again or move away to close.")
+                                 + " It also lights up when a job finishes or needs you.")
+                        }
                     }
                     Toggle("Current session", isOn: $settings.showShortLimit)
                     Toggle("Weekly", isOn: $settings.showWeeklyLimit)

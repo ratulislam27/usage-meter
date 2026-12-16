@@ -286,7 +286,7 @@ final class NotchPanel: NSPanel {
     }
 }
 
-/// Shows the meter around the notch, opens the details while the pointer is over it,
+/// Shows the meter around the notch, opens the details on hover or on click as the user chose,
 /// and lights up for a few seconds when a job finishes or needs the user.
 final class NotchController: NSObject {
     let panel = NotchPanel()
@@ -391,7 +391,7 @@ final class NotchController: NSObject {
         if inside {
             closing?.cancel()
             closing = nil
-            guard !model.expanded, armed, opening == nil else { return }
+            guard store.settings.notchOpening == .hover, !model.expanded, armed, opening == nil else { return }
             let open = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.opening = nil

@@ -15,6 +15,14 @@ enum WidgetStyle: String {
     case notch
 }
 
+/// What opens the details below the notch.
+enum NotchOpening: String {
+    /// Resting the pointer on the meter.
+    case hover
+    /// Clicking anywhere on the meter.
+    case click
+}
+
 /// The unit the user counts the refresh interval in.
 enum RefreshUnit: String, CaseIterable {
     case seconds, minutes
@@ -62,6 +70,9 @@ final class Settings: ObservableObject {
     }
     @Published var widgetStyle = WidgetStyle(rawValue: defaults.string(forKey: "widgetStyle") ?? "") ?? .floating {
         didSet { Self.defaults.set(widgetStyle.rawValue, forKey: "widgetStyle"); onWidgetVisibilityChange() }
+    }
+    @Published var notchOpening = NotchOpening(rawValue: defaults.string(forKey: "notchOpening") ?? "") ?? .hover {
+        didSet { Self.defaults.set(notchOpening.rawValue, forKey: "notchOpening") }
     }
     @Published var showDock = read("showDock", true) {
         didSet { Self.defaults.set(showDock, forKey: "showDock"); onDockChange() }
