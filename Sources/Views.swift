@@ -19,38 +19,77 @@ private func levelColor(_ percent: Double) -> Color {
 /// The colour of a used-up limit: its countdown, bar and ring.
 let spentColor = Color(red: 1.0, green: 0.38, blue: 0.35)
 
-/// A blinking dot drawn by Core Animation, so the app itself does no work while it pulses.
-struct PulsingDot: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { DotView() }
+/// How much of the circle the spinner's arc covers.
+private let spinnerArc: CGFloat = 0.7
+
+/// A spinning arc drawn by Core Animation, so the app itself does no work while it turns.
+struct Spinner: NSViewRepresentable {
+    var lineWidth: CGFloat = 1.75
+
+    func makeNSView(context: Context) -> NSView { SpinnerView(lineWidth: lineWidth) }
     func updateNSView(_ view: NSView, context: Context) {}
 
-    private final class DotView: NSView {
-        private let dot = CALayer()
+    private final class SpinnerView: NSView {
+        private let track = CAShapeLayer()
+        private let arc = CAShapeLayer()
+        private let lineWidth: CGFloat
 
-        override init(frame: NSRect) {
-            super.init(frame: frame)
+        init(lineWidth: CGFloat) {
+            self.lineWidth = lineWidth
+            super.init(frame: .zero)
             wantsLayer = true
-            dot.frame = CGRect(x: 0, y: 0, width: 8, height: 8)
-            dot.cornerRadius = 4
-            layer?.addSublayer(dot)
+            for shape in [track, arc] {
+                shape.fillColor = nil
+                shape.lineWidth = lineWidth
+                shape.lineCap = .round
+                layer?.addSublayer(shape)
+            }
+            arc.strokeEnd = spinnerArc
         }
 
         required init?(coder: NSCoder) { nil }
 
+        override func layout() {
+            super.layout()
+            let inset = lineWidth / 2
+            let path = CGPath(ellipseIn: bounds.insetBy(dx: inset, dy: inset), transform: nil)
+            for shape in [track, arc] {
+                shape.frame = bounds
+                shape.path = path
+            }
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             effectiveAppearance.performAsCurrentDrawingAppearance {
-                dot.backgroundColor = NSColor.systemBlue.cgColor
+                track.strokeColor = NSColor.systemBlue.withAlphaComponent(0.25).cgColor
+                arc.strokeColor = NSColor.systemBlue.cgColor
             }
-            let pulse = CABasicAnimation(keyPath: "opacity")
-            pulse.fromValue = 1
-            pulse.toValue = 0.25
-            pulse.duration = 0.8
-            pulse.autoreverses = true
-            pulse.repeatCount = .infinity
-            pulse.isRemovedOnCompletion = false
-            dot.add(pulse, forKey: "pulse")
+            guard window != nil, arc.animation(forKey: "spin") == nil else { return }
+            // Clockwise, as the system's own progress spinners turn.
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.fromValue = 0
+            spin.toValue = -2 * Double.pi
+            spin.duration = 0.9
+            spin.repeatCount = .infinity
+            spin.isRemovedOnCompletion = false
+            arc.add(spin, forKey: "spin")
         }
+    }
+}
+
+/// The spinner as it looks at rest, for printing into a PDF.
+struct StillSpinner: View {
+    var lineWidth: CGFloat = 1.75
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.blue.opacity(0.25), lineWidth: lineWidth)
+            Circle().trim(from: 0, to: spinnerArc)
+                .stroke(Color.blue, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .padding(lineWidth / 2)
     }
 }
 
@@ -151,9 +190,9 @@ struct StateIcon: View {
                 Circle().fill(Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
             case .working:
                 if staticDots {
-                    Circle().fill(Color.blue).frame(width: 8, height: 8)
+                    StillSpinner().frame(width: 9, height: 9)
                 } else {
-                    PulsingDot().frame(width: 8, height: 8)
+                    Spinner().frame(width: 9, height: 9)
                 }
             case .done:
                 Image(systemName: "checkmark.circle.fill").foregroundColor(.green)

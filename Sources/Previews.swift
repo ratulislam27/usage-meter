@@ -9,7 +9,7 @@ private struct StaticDotsKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// Draw the working dot without animation, for printing into a PDF.
+    /// Draw the working spinner without animation, for printing into a PDF.
     var staticDots: Bool {
         get { self[StaticDotsKey.self] }
         set { self[StaticDotsKey.self] = newValue }

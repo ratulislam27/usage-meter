@@ -73,27 +73,41 @@ struct NotchShape: Shape {
 }
 
 /// One limit, as a figure over a thin bar, for the space beside the notch.
+/// The figure lines up with the bar's outer end, so the two sides of the notch mirror each other.
 struct NotchFigure: View {
     let window: UsageWindow
-    /// Marks which limit this is, for a single provider whose two limits sit on either side.
-    var symbol: String?
+    /// Which side of the notch this sits on.
+    var alignment: HorizontalAlignment = .leading
+
+    static let width: CGFloat = 36
 
     var body: some View {
         let wait = window.wait()
-        VStack(alignment: .trailing, spacing: 2) {
-            HStack(spacing: 3) {
-                if let symbol {
-                    Image(systemName: symbol).font(.system(size: 8, weight: .semibold)).foregroundColor(.secondary)
-                }
-                Text(wait?.text ?? "\(Int(window.percent.rounded()))%")
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundColor(wait == nil ? .white : spentColor)
-                    .fixedSize()
-            }
-            Bar(percent: window.percent, height: 2.5, color: wait == nil ? nil : spentColor)
-                .frame(width: 36)
+        VStack(alignment: alignment, spacing: 3) {
+            Text(wait?.text ?? "\(Int(window.percent.rounded()))%")
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                .foregroundColor(wait == nil ? .white : spentColor)
+                .lineLimit(1)
+                .fixedSize()
+            Bar(percent: window.percent, height: 3, color: wait == nil ? nil : spentColor)
+                .frame(width: Self.width)
         }
         .help("\(window.label): \(Int(window.percent.rounded()))% used" + (window.resets.map { ", resets \($0)" } ?? ""))
+    }
+}
+
+/// Names a limit, such as "7d", in the place a logo would take, when one provider shows two limits.
+struct WindowTag: View {
+    let window: UsageWindow
+
+    var body: some View {
+        Text(window.shortLabel)
+            .font(.system(size: 8, weight: .bold, design: .rounded))
+            .foregroundColor(.white.opacity(0.7))
+            .fixedSize()
+            .frame(width: 17, height: 17)
+            .background(RoundedRectangle(cornerRadius: 4.5, style: .continuous).fill(Color.white.opacity(0.12)))
+            .help(window.label)
     }
 }
 
@@ -164,7 +178,7 @@ struct NotchView: View {
             if let first = shown.first {
                 HStack(spacing: 7) {
                     BadgedLogo(provider: first, state: store.state(of: first), wait: store.usage[first]?.wait())
-                    figure(first, windows(first).first, symbol: nil)
+                    figure(first, windows(first).first, alignment: .leading)
                 }
             } else {
                 Image(systemName: "gauge.medium").foregroundColor(.secondary)
@@ -172,25 +186,29 @@ struct NotchView: View {
             Spacer(minLength: model.notchSize.width + 8)
             if shown.count > 1 {
                 HStack(spacing: 7) {
-                    figure(shown[1], windows(shown[1]).first, symbol: nil)
+                    figure(shown[1], windows(shown[1]).first, alignment: .trailing)
                     BadgedLogo(provider: shown[1], state: store.state(of: shown[1]),
                                wait: store.usage[shown[1]]?.wait())
                 }
             } else if let only = shown.first, windows(only).count > 1 {
                 let second = windows(only)[1]
-                figure(only, second, symbol: second.isWeekly ? "calendar" : "clock")
+                HStack(spacing: 7) {
+                    figure(only, second, alignment: .trailing)
+                    WindowTag(window: second)
+                }
             }
         }
         .padding(.horizontal, 12)
     }
 
     @ViewBuilder
-    private func figure(_ provider: Provider, _ window: UsageWindow?, symbol: String?) -> some View {
+    private func figure(_ provider: Provider, _ window: UsageWindow?, alignment: HorizontalAlignment) -> some View {
         if let window {
-            NotchFigure(window: window, symbol: symbol)
+            NotchFigure(window: window, alignment: alignment)
         } else {
             Text(store.usage[provider]?.error == nil ? "…" : "–")
                 .font(.system(size: 11)).foregroundColor(.secondary)
+                .frame(width: NotchFigure.width, alignment: Alignment(horizontal: alignment, vertical: .center))
         }
     }
 

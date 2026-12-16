@@ -43,6 +43,12 @@ struct UsageWindow: Identifiable, Equatable {
     /// An allowance for one model only, which does not stop all work when used up.
     var isScoped: Bool { label.hasPrefix("Weekly ") }
     var isFull: Bool { percent.rounded() >= 100 }
+    /// A tag of two or three characters, such as "5h" or "7d".
+    var shortLabel: String {
+        if isWeekly { return "7d" }
+        let count = Int(label.prefix { $0.isNumber }) ?? 1
+        return "\(count)\(label.hasSuffix("-day") ? "d" : "h")"
+    }
 
     /// How long the whole window lasts, read from its label.
     private var minutes: Int {
