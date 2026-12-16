@@ -149,7 +149,7 @@ final class WidgetController: NSObject {
 
     func applyVisibility() {
         if peeking || closing { return }
-        if store.settings.showWidget {
+        if store.settings.showsFloating {
             update()
             panel.orderFrontRegardless()
         } else {
@@ -335,5 +335,7 @@ final class WidgetController: NSObject {
 
     @objc private func screensChanged() {
         update(animated: false)
+        // A notch may have come or gone, which decides between the notch and this bar.
+        applyVisibility()
     }
 }

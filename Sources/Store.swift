@@ -76,9 +76,9 @@ final class Store: ObservableObject {
         ) { [weak self] _ in self?.refreshUsage() }
     }
 
-    /// How old the figures may get: short while a job is running, longer when nothing is.
+    /// How old the figures may get, as chosen in Settings.
     private func maxAge(of provider: Provider) -> TimeInterval {
-        state(of: provider) >= .working ? 30 : 120
+        settings.refreshInterval
     }
 
     func state(of provider: Provider) -> AgentState {
@@ -164,6 +164,27 @@ final class Store: ObservableObject {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [session.id])
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: session.id, content: content, trigger: nil))
+    }
+
+    /// For details shown somewhere other than the floating bar, such as the notch.
+    func detailsShown() {
+        acknowledge()
+        if !isSample { providers.forEach { refreshUsage($0, olderThan: 15) } }
+    }
+
+    /// When the figures were last checked, for the details footer.
+    var updatedText: String {
+        if !refreshing.isEmpty { return "Updating…" }
+        guard let oldest = usage.values.compactMap(\.updated).min() else { return "" }
+        let f = DateFormatter()
+        f.timeStyle = .short
+        return "Updated \(f.string(from: oldest))"
+    }
+
+    /// Turns the floating bar off from the bar itself. The menu bar icon brings it back.
+    func hideWidget() {
+        settings.showWidget = false
+        expanded = false
     }
 
     func refreshUsage() {

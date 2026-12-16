@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     UNUserNotificationCenterDelegate {
     private let store = Store()
     private var widget: WidgetController!
+    private var notch: NotchController!
     private var dock: DockIcon!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
@@ -24,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         replaceOlderCopies()
         UNUserNotificationCenter.current().delegate = self
         widget = WidgetController(store: store) { [weak self] in self?.openSettings() }
+        notch = NotchController(store: store) { [weak self] in self?.openSettings() }
         dock = DockIcon(store: store)
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -36,11 +38,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             guard let view = self?.widget.panel.contentView else { return }
             NSMenu.popUpContextMenu(menu, with: event, for: view)
         }
+        notch.panel.onRightClick = { [weak self] event in
+            guard let view = self?.notch.panel.contentView else { return }
+            NSMenu.popUpContextMenu(menu, with: event, for: view)
+        }
 
         NSApp.mainMenu = mainMenu()
-        settings.onWidgetVisibilityChange = { [weak self] in self?.widget.applyVisibility() }
+        settings.onWidgetVisibilityChange = { [weak self] in
+            self?.widget.applyVisibility()
+            self?.notch.applyVisibility()
+        }
         settings.onDockChange = { [weak self] in self?.applyDockVisibility() }
-        store.onAlert = { [weak self] session in self?.bounceDock(for: session) }
+        store.onAlert = { [weak self] session in
+            self?.bounceDock(for: session)
+            self?.notch.pulse(session)
+        }
         dockWatch = store.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.refreshDock() }
@@ -57,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     /// Shows the meter and starts watching.
     private func begin() {
         widget.applyVisibility()
+        notch.applyVisibility()
         applyDockVisibility()
         if !started {
             started = true
@@ -237,7 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         add("Floating Bar", #selector(toggleWidget), to: menu).state = settings.showWidget ? .on : .off
         add("Dock Icon", #selector(toggleDock), to: menu).state = settings.showDock ? .on : .off
         menu.addItem(.separator())
-        if settings.showWidget {
+        if settings.showsFloating {
             add(store.expanded ? "Collapse" : "Show Details", #selector(toggleDetails), to: menu)
         }
         add("Refresh Usage", #selector(refresh), to: menu, key: "r")
@@ -281,7 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             snapshot(into: URL(fileURLWithPath: args[flag + 1]))
         }
         if args.contains("--clicktest") {
-            ClickTest(store: store, panel: widget.panel, settingsShown: { [weak self] in
+            ClickTest(store: store, panel: widget.panel, notch: notch, settingsShown: { [weak self] in
                 self?.settingsWindow?.isVisible == true
             }, peek: { [weak self] in self?.widget.togglePeek(at: $0) }).run()
         }
@@ -334,8 +347,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             if let data = dock.image()?.tiffRepresentation, let rep = NSBitmapImageRep(data: data) {
                 write(rep, "dock.png")
             }
+            NotchController.picture(store: store, expanded: false, pulse: nil).map { write($0, "notch.png") }
+            if let session = store.sessions.first ?? Store.sample().sessions.first {
+                var asking = session
+                asking.state = .needsInput
+                NotchController.picture(store: store, expanded: false, pulse: asking)
+                    .map { write($0, "notch-pulse.png") }
+            }
             store.expanded = true
             after(2) { [self] in
+                NotchController.picture(store: store, expanded: true, pulse: nil).map { write($0, "notch-expanded.png") }
                 save(widget.panel.contentView, "expanded.png")
                 store.expanded = false
                 openSettings()

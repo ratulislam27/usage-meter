@@ -7,25 +7,34 @@ final class ClickTest {
     private let panel: FloatingPanel
     private let settingsShown: () -> Bool
     private let peek: (NSPoint) -> Void
+    private let notch: NotchController
     private var steps: [() -> Void] = []
     private var failures = 0
 
-    init(store: Store, panel: FloatingPanel, settingsShown: @escaping () -> Bool,
+    init(store: Store, panel: FloatingPanel, notch: NotchController, settingsShown: @escaping () -> Bool,
          peek: @escaping (NSPoint) -> Void) {
+        self.notch = notch
         self.store = store
         self.panel = panel
         self.settingsShown = settingsShown
         self.peek = peek
     }
 
-    private func click(_ point: NSPoint) {
+    private func click(_ point: NSPoint, in window: NSPanel? = nil) {
+        let target = window ?? panel
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             if let event = NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
-                panel.sendEvent(event)
+                windowNumber: target.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                target.sendEvent(event)
             }
         }
+    }
+
+    /// The middle of the notch's ears row, in the notch window.
+    private var notchEars: NSPoint {
+        let shape = notch.model.shape
+        return NSPoint(x: shape.minX + 30, y: notch.panel.frame.height - shape.minY - 14)
     }
 
     private func check(_ name: String, _ passed: Bool) {
@@ -34,7 +43,7 @@ final class ClickTest {
         fflush(stdout)
     }
 
-    /// Footer buttons, counted from the right edge: 0 collapse, 1 settings, 2 refresh.
+    /// Footer buttons, counted from the right edge: 0 collapse, 1 settings, 2 refresh, 3 hide.
     private func button(_ index: Int) -> NSPoint {
         NSPoint(x: panel.frame.width - 12 - 11 - CGFloat(index) * 26, y: 12 + 11)
     }
@@ -44,6 +53,8 @@ final class ClickTest {
     func run() {
         let saved = (store.settings.showWidget, UserDefaults.standard.double(forKey: "x"),
                      UserDefaults.standard.double(forKey: "top"))
+        let savedStyle = store.settings.widgetStyle
+        var collapsedShape = CGRect.zero
         var start = NSRect.zero
         var heights: [CGFloat] = []
         // An animated change passes through sizes between the two ends.
@@ -78,6 +89,13 @@ final class ClickTest {
             { self.check("gear opens Settings and details stay open", self.settingsShown() && self.store.expanded)
               self.click(self.button(0)) },
             { self.check("closes after Settings", !self.store.expanded && self.panel.frame == start)
+              self.click(self.centre) },
+            { self.click(self.button(3)) },
+            { self.check("eye button hides the floating bar", !self.panel.isVisible && !self.store.expanded
+                         && !self.store.settings.showWidget)
+              self.store.settings.showWidget = true },
+            { self.check("bar comes back small in the same place",
+                         self.panel.isVisible && self.panel.frame == start)
               self.store.settings.showWidget = false },
             { self.check("floating widget hides", !self.panel.isVisible)
               self.peek(NSPoint(x: NSScreen.main!.visibleFrame.midX, y: 4)) },
@@ -88,7 +106,36 @@ final class ClickTest {
             { self.check("Dock pop-up closes", !self.panel.isVisible && !self.store.expanded)
               self.store.settings.showWidget = true },
             { self.check("floating widget returns to the same place",
-                         self.panel.isVisible && self.panel.frame == start) },
+                         self.panel.isVisible && self.panel.frame == start)
+              self.store.settings.widgetStyle = .notch },
+            { if let geometry = NotchGeometry.current {
+                  self.check("notch style hides the floating bar", !self.panel.isVisible)
+                  self.check("notch sits on the notch", self.notch.panel.isVisible
+                             && abs(self.notch.panel.frame.midX - geometry.rect.midX) < 1
+                             && self.notch.panel.frame.maxY == geometry.screen.frame.maxY)
+                  self.check("notch lets clicks through", self.notch.panel.ignoresMouseEvents)
+                  collapsedShape = self.notch.model.shape
+                  self.check("ears are wider than the notch", collapsedShape.width > geometry.rect.width + 100
+                             && abs(collapsedShape.height - geometry.rect.height) < 1)
+                  self.click(self.notchEars, in: self.notch.panel)
+                  self.check("click on the notch opens details", self.notch.model.expanded)
+              } else {
+                  self.check("no notch: floating bar stays", self.panel.isVisible && !self.notch.panel.isVisible)
+              } },
+            { if NotchGeometry.current != nil {
+                  self.check("details close once the pointer is away", !self.notch.model.expanded)
+                  self.notch.pulse(AgentSession(id: "t", provider: .claude, title: "Test", folder: "",
+                                                state: .needsInput, since: Date()))
+              } },
+            { if NotchGeometry.current != nil {
+                  self.check("pulse widens the notch", self.notch.model.pulse != nil
+                             && self.notch.model.shape.height > collapsedShape.height)
+                  self.store.settings.showWidget = false
+              } },
+            { self.check("hiding hides the notch", !self.notch.panel.isVisible)
+              self.store.settings.showWidget = true
+              self.store.settings.widgetStyle = savedStyle },
+            { self.check("floating bar back after notch", self.panel.isVisible && self.panel.frame == start) },
             { self.store.settings.showWidget = saved.0
               UserDefaults.standard.set(saved.1, forKey: "x")
               UserDefaults.standard.set(saved.2, forKey: "top")

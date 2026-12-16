@@ -7,6 +7,24 @@ enum DockLimit: String {
     case session, weekly
 }
 
+/// Where the always-visible meter lives.
+enum WidgetStyle: String {
+    /// A small bar the user can drag anywhere.
+    case floating
+    /// Around the camera notch, on Macs that have one.
+    case notch
+}
+
+/// The unit the user counts the refresh interval in.
+enum RefreshUnit: String, CaseIterable {
+    case seconds, minutes
+
+    /// Each check starts Claude Code or Codex, so very short intervals are not offered.
+    var range: ClosedRange<Int> { self == .seconds ? 15...300 : 1...120 }
+    var step: Int { self == .seconds ? 5 : 1 }
+    var factor: Int { self == .seconds ? 1 : 60 }
+}
+
 /// The user's choices, saved between launches.
 final class Settings: ObservableObject {
     private static let defaults = UserDefaults.standard
@@ -42,12 +60,41 @@ final class Settings: ObservableObject {
     @Published var showWidget = read("showWidget", true) {
         didSet { Self.defaults.set(showWidget, forKey: "showWidget"); onWidgetVisibilityChange() }
     }
+    @Published var widgetStyle = WidgetStyle(rawValue: defaults.string(forKey: "widgetStyle") ?? "") ?? .floating {
+        didSet { Self.defaults.set(widgetStyle.rawValue, forKey: "widgetStyle"); onWidgetVisibilityChange() }
+    }
     @Published var showDock = read("showDock", true) {
         didSet { Self.defaults.set(showDock, forKey: "showDock"); onDockChange() }
     }
     @Published var dockLimit = DockLimit(rawValue: defaults.string(forKey: "dockLimit") ?? "") ?? .session {
         didSet { Self.defaults.set(dockLimit.rawValue, forKey: "dockLimit") }
     }
+    @Published var refreshUnit = RefreshUnit(rawValue: defaults.string(forKey: "refreshUnit") ?? "") ?? .minutes {
+        didSet {
+            Self.defaults.set(refreshUnit.rawValue, forKey: "refreshUnit")
+            // Keep the same length of time, as near as the new unit allows.
+            guard oldValue != refreshUnit else { return }
+            let seconds = refreshAmount * oldValue.factor
+            let converted = Int((Double(seconds) / Double(refreshUnit.factor)).rounded(.up))
+            refreshAmount = converted
+        }
+    }
+    @Published var refreshAmount = defaults.object(forKey: "refreshAmount") as? Int ?? 2 {
+        didSet {
+            // Assigning here does not call didSet again.
+            let clamped = min(max(refreshAmount, refreshUnit.range.lowerBound), refreshUnit.range.upperBound)
+            if clamped != refreshAmount { refreshAmount = clamped }
+            Self.defaults.set(clamped, forKey: "refreshAmount")
+        }
+    }
+
+    /// How often usage figures are checked, in seconds.
+    var refreshInterval: TimeInterval {
+        let unit = refreshUnit
+        let amount = min(max(refreshAmount, unit.range.lowerBound), unit.range.upperBound)
+        return TimeInterval(amount * unit.factor)
+    }
+
     @Published var bounceDock = read("bounceDock", true) {
         didSet { Self.defaults.set(bounceDock, forKey: "bounceDock") }
     }

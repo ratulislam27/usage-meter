@@ -293,6 +293,28 @@ struct IconButton: View {
     }
 }
 
+/// The small round close button that appears over the bar's corner on hover, like a notification's.
+struct HideButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 7, weight: .bold))
+                .foregroundColor(.primary.opacity(hovering ? 0.9 : 0.6))
+                .frame(width: 14, height: 14)
+                .background(Circle().fill(.regularMaterial))
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5))
+                .contentShape(Circle().inset(by: -3))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Hide floating bar (bring it back from the menu bar)")
+        .accessibilityLabel("Hide floating bar")
+    }
+}
+
 /// The widget at its natural size, in either form. The window is sized to match it.
 struct WidgetContent: View {
     @ObservedObject var store: Store
@@ -314,8 +336,13 @@ struct WidgetContent: View {
                             .font(.system(size: 11)).foregroundColor(.secondary)
                     }
                     HStack(spacing: 4) {
-                        Text(updatedText).font(.system(size: 10)).foregroundColor(.secondary)
+                        Text(store.updatedText).font(.system(size: 10)).foregroundColor(.secondary)
                         Spacer()
+                        if store.settings.showsFloating {
+                            IconButton(symbol: "eye.slash", help: "Hide floating bar (bring it back from the menu bar)") {
+                                store.hideWidget()
+                            }
+                        }
                         IconButton(symbol: "arrow.clockwise", help: "Refresh usage", action: store.refreshUsage)
                             .disabled(!store.refreshing.isEmpty)
                         IconButton(symbol: "gearshape", help: "Settings", action: openSettings)
@@ -337,14 +364,6 @@ struct WidgetContent: View {
         }
         .fixedSize()
     }
-
-    private var updatedText: String {
-        if !store.refreshing.isEmpty { return "Updating…" }
-        guard let oldest = store.usage.values.compactMap(\.updated).min() else { return "" }
-        let f = DateFormatter()
-        f.timeStyle = .short
-        return "Updated \(f.string(from: oldest))"
-    }
 }
 
 /// One timing for the window and what is inside it, so they move together.
@@ -364,6 +383,7 @@ struct WidgetView: View {
     @ObservedObject var layout: WidgetLayout
     var openSettings: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
 
     /// The corner that stays put while the window changes size.
     private var anchor: UnitPoint {
@@ -392,6 +412,15 @@ struct WidgetView: View {
                 .strokeBorder(attention ? Color.orange : Color.primary.opacity(0.12),
                               lineWidth: attention ? 1.5 : 0.5)
                 .allowsHitTesting(false))
+            .overlay(alignment: .topLeading) {
+                if hovering && !store.expanded && store.settings.showsFloating {
+                    HideButton { hovering = false; store.hideWidget() }
+                        .padding(3)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: hovering)
+            .onHover { hovering = $0 }
             .clipped()
     }
 }

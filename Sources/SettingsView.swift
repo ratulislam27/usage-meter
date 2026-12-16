@@ -16,12 +16,44 @@ struct SettingsView: View {
             Section("Floating bar") {
                 Toggle("Floating bar", isOn: $settings.showWidget)
                 if settings.showWidget {
+                    Picker("Style", selection: $settings.widgetStyle) {
+                        Text("Floating").tag(WidgetStyle.floating)
+                        Text("Around the notch").tag(WidgetStyle.notch)
+                    }
+                    if settings.widgetStyle == .notch {
+                        note(NotchGeometry.current == nil
+                             ? "This display has no notch, so the floating bar shows instead."
+                             : "Point at the notch for details. It also lights up when a job finishes or needs you.")
+                    }
                     Toggle("Current session", isOn: $settings.showShortLimit)
                     Toggle("Weekly", isOn: $settings.showWeeklyLimit)
-                    LabeledContent("Position") {
-                        Button("Move to Top Right", action: resetPosition)
+                    if settings.showsFloating {
+                        LabeledContent("Position") {
+                            Button("Move to Top Right", action: resetPosition)
+                        }
                     }
                 }
+            }
+            Section("Updates") {
+                LabeledContent("Check usage every") {
+                    HStack(spacing: 6) {
+                        TextField("", value: $settings.refreshAmount, format: .number)
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 44)
+                        Stepper("", value: $settings.refreshAmount,
+                                in: settings.refreshUnit.range, step: settings.refreshUnit.step)
+                            .labelsHidden()
+                        Picker("", selection: $settings.refreshUnit) {
+                            Text("seconds").tag(RefreshUnit.seconds)
+                            Text("minutes").tag(RefreshUnit.minutes)
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                }
+                note("Also checks right away when a job starts or finishes and when you open the details. "
+                     + "Shortest: 15 seconds.")
             }
             Section("Dock") {
                 Toggle("Dock icon", isOn: $settings.showDock)
