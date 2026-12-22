@@ -76,9 +76,9 @@ final class Store: ObservableObject {
         ) { [weak self] _ in self?.refreshUsage() }
     }
 
-    /// How old the figures may get, as chosen in Settings.
+    /// How old the figures may get, as chosen in Settings. A failed check is tried again sooner.
     private func maxAge(of provider: Provider) -> TimeInterval {
-        settings.refreshInterval
+        usage[provider]?.error == nil ? settings.refreshInterval : min(settings.refreshInterval, 60)
     }
 
     func state(of provider: Provider) -> AgentState {
@@ -207,13 +207,7 @@ final class Store: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.refreshing.remove(provider)
-                // Keep the last good numbers if one check fails.
-                if fresh.windows.isEmpty, var old = self.usage[provider], !old.windows.isEmpty {
-                    old.error = fresh.error
-                    self.usage[provider] = old
-                } else {
-                    self.usage[provider] = fresh
-                }
+                self.usage[provider] = fresh.replacing(self.usage[provider])
             }
         }
     }

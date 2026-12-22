@@ -92,6 +92,19 @@ struct ProviderUsage: Equatable {
     var updated: Date?
     var error: String?
 
+    /// How long a failed check may go on showing the last good figures.
+    static let staleAfter: TimeInterval = 10 * 60
+
+    /// What to show after a check. A failed one keeps the last good figures, but only briefly:
+    /// a limit can be reset at any time, and old figures would go on calling it used up.
+    func replacing(_ old: ProviderUsage?, now: Date = Date()) -> ProviderUsage {
+        guard windows.isEmpty, var old, !old.windows.isEmpty,
+              let updated = old.updated, now.timeIntervalSince(updated) < Self.staleAfter
+        else { return self }
+        old.error = error
+        return old
+    }
+
     /// The longest wait among the used-up limits that stop all work.
     func wait(now: Date = Date()) -> Wait? {
         windows.filter { !$0.isScoped }.compactMap { $0.wait(now: now) }.max { $0.left < $1.left }

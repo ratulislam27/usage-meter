@@ -88,7 +88,7 @@ final class ClaudeSource {
             return ProviderUsage(error: "No answer from Claude Code. Sign in, and update it if needed.")
         }
         let windows = parse(text)
-        if windows.isEmpty { return ProviderUsage(error: "No limits reported. Sign in with a Claude subscription.") }
+        if windows.isEmpty { return ProviderUsage(error: "No limits reported. To sign in, run this in Terminal: claude auth login") }
         return ProviderUsage(windows: windows, updated: Date())
     }
 
